@@ -151,6 +151,12 @@ class Game {
         this.attemptsUsed = 0;
         this.bestScore = 0;
 
+        // Telegram ID & bonus API contract
+        this.telegramId = this.parseTelegramIdFromUrl();
+        this.bonusSent = false;
+        this.tgIdAlertModal = document.getElementById('tgIdAlertModal');
+        this.tgIdAlertCloseBtn = document.getElementById('tgIdAlertCloseBtn');
+
 
 
 
@@ -290,6 +296,7 @@ class Game {
 
 
         this.bindEvents();
+        this.checkTelegramIdAlert();
 
 
 
@@ -543,6 +550,65 @@ class Game {
 
 
 
+    parseTelegramIdFromUrl() {
+        const searchParams = new URLSearchParams(window.location.search);
+        let raw = searchParams.get('telegram_id');
+        if (!raw && window.location.hash) {
+            const hashParams = new URLSearchParams(window.location.hash.substring(1));
+            raw = hashParams.get('telegram_id');
+        }
+        if (!raw) return null;
+        const trimmed = raw.trim();
+        if (!/^\d+$/.test(trimmed)) return null;
+        const num = Number(trimmed);
+        return Number.isSafeInteger(num) && num > 0 ? num : null;
+    }
+
+    checkTelegramIdAlert() {
+        if (!this.telegramId && this.tgIdAlertModal) {
+            this.tgIdAlertModal.classList.remove('hidden');
+        }
+    }
+
+    buildBonusPayload(scoreValue) {
+        return {
+            chat: {
+                telegram_id: this.telegramId
+            },
+            content: {
+                type: 'NODE',
+                node: {
+                    name: 'Уровень 1 Начислили бонусы'
+                },
+                get_params: {
+                    ball_2027: String(scoreValue)
+                }
+            },
+            is_force: true
+        };
+    }
+
+    async sendBonusResult(scoreValue) {
+        if (!this.telegramId || this.bonusSent) return;
+        this.bonusSent = true;
+        const payload = this.buildBonusPayload(scoreValue);
+        try {
+            const res = await fetch('https://dashboard.fstrk.io/api/partners/push-messages/', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'bot-key': '9MJzhiPOFihSJUcaTLynQ8GTC5vgfwzJ3y8v1zh721vzQ64qv17ikGR4T6e5yopTUjLdQMHxG1ktEEKYdrRlHQ'
+                },
+                body: JSON.stringify(payload)
+            });
+            if (!res.ok) {
+                console.warn('Bonus API non-OK status:', res.status);
+            }
+        } catch (err) {
+            console.error('Bonus API error:', err);
+        }
+    }
+
     bindEvents() {
 
 
@@ -618,6 +684,18 @@ class Game {
 
 
 
+
+        // 0. Alert when telegram_id is missing in URL
+        if (this.tgIdAlertCloseBtn && this.tgIdAlertModal) {
+            attachButton('tgIdAlertCloseBtn', () => {
+                this.tgIdAlertModal.classList.add('hidden');
+            });
+            this.tgIdAlertModal.addEventListener('click', (e) => {
+                if (e.target === this.tgIdAlertModal) {
+                    this.tgIdAlertModal.classList.add('hidden');
+                }
+            });
+        }
 
         // 1. Play Button on Cover (01-cover) -> Transitions to Rules
 
@@ -734,8 +812,9 @@ class Game {
 
 
 
-        // 5. Button "ЗАБРАТЬ БОНУСЫ" on Result Screen -> переход на финальный экран "СПАСИБО ЗА ВИЗИТ!"
+        // 5. Button "ЗАБРАТЬ БОНУСЫ" on Result Screen -> отправка бонусов и переход на финальный экран "СПАСИБО ЗА ВИЗИТ!"
         attachButton('btnClaimBonus', () => {
+            this.sendBonusResult(this.bestScore);
             document.getElementById('resultScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.remove('hidden');
         });
