@@ -605,28 +605,15 @@ class Game {
     }
 
     restoreInitialScreenFromProgress() {
-        if (this.bonusSent) {
+        if (this.bonusSent || this.attemptsUsed >= this.maxAttempts) {
+            if (!this.bonusSent && this.attemptsUsed >= this.maxAttempts) {
+                this.sendBonusResult(this.bestScore);
+            }
             document.getElementById('startScreen')?.classList.add('hidden');
-            document.getElementById('startScreen')?.classList.add('hidden');
-        document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('rulesScreen')?.classList.add('hidden');
             document.getElementById('resultScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.remove('hidden');
             return;
-        }
-        if (this.attemptsUsed >= this.maxAttempts) {
-            const shownScore = typeof this.lastScore === 'number' ? this.lastScore : this.bestScore;
-            const scoreVal = document.getElementById('resultScoreValue');
-            if (scoreVal) scoreVal.textContent = `+${shownScore}`;
-            const attemptsText = document.getElementById('resultAttemptsText');
-            if (attemptsText) attemptsText.textContent = `Осталось попыток: 0/${this.maxAttempts}`;
-            const bestScoreText = document.getElementById('resultBestScoreText');
-            if (bestScoreText) bestScoreText.textContent = `Ваш лучший результат: ${this.bestScore}`;
-            document.getElementById('btnRetryGame')?.classList.add('hidden');
-            document.getElementById('startScreen')?.classList.add('hidden');
-            document.getElementById('startScreen')?.classList.add('hidden');
-        document.getElementById('rulesScreen')?.classList.add('hidden');
-            document.getElementById('finalScreen')?.classList.add('hidden');
-            document.getElementById('resultScreen')?.classList.remove('hidden');
         }
     }
 
@@ -920,6 +907,7 @@ class Game {
 
             // 2. Попытка закрыть окно / вкладку браузера
             try {
+                window.open('', '_self')?.close();
                 window.close();
             } catch (e) {}
 
