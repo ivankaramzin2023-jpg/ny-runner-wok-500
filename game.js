@@ -385,7 +385,7 @@ class Game {
             // Lower obstacles:
             treeDecorated: 'assets/obstacle_tree_decorated.webp',
             treePine: 'assets/obstacle_tree_pine.webp',
-            ramenLand: 'assets/obstacle_ramen_land.webp',
+            ramenLand: 'assets/obstacle_ramen_land_v2.png',
             snowman: 'assets/obstacle_snowman.webp',
             wushu: 'assets/obstacle_wushu.webp',
             jpan: 'assets/obstacle_jpan.webp',
@@ -2284,7 +2284,7 @@ class Game {
 
 
 
-            { pos: 'lower', type: 'ramenLand', width: 298, height: 325 },
+            { pos: 'lower', type: 'ramenLand', width: 316, height: 325 },
 
 
 
@@ -2364,7 +2364,7 @@ class Game {
 
 
 
-            { pos: 'lower', type: 'ramenLand', width: 298, height: 325 },
+            { pos: 'lower', type: 'ramenLand', width: 316, height: 325 },
 
 
 
