@@ -607,7 +607,8 @@ class Game {
     restoreInitialScreenFromProgress() {
         if (this.bonusSent) {
             document.getElementById('startScreen')?.classList.add('hidden');
-            document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('startScreen')?.classList.add('hidden');
+        document.getElementById('rulesScreen')?.classList.add('hidden');
             document.getElementById('resultScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.remove('hidden');
             return;
@@ -622,7 +623,8 @@ class Game {
             if (bestScoreText) bestScoreText.textContent = `Ваш лучший результат: ${this.bestScore}`;
             document.getElementById('btnRetryGame')?.classList.add('hidden');
             document.getElementById('startScreen')?.classList.add('hidden');
-            document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('startScreen')?.classList.add('hidden');
+        document.getElementById('rulesScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.add('hidden');
             document.getElementById('resultScreen')?.classList.remove('hidden');
         }
@@ -1348,6 +1350,7 @@ class Game {
         // Полная очистка всех стейтов перед началом игры (1:1 как в игра_ловля)
         this.resetGameplayState();
 
+        document.getElementById('startScreen')?.classList.add('hidden');
         document.getElementById('rulesScreen')?.classList.add('hidden');
         document.getElementById('resultScreen')?.classList.add('hidden');
         document.getElementById('finalScreen')?.classList.add('hidden');
@@ -1602,6 +1605,7 @@ class Game {
         // Полная очистка всех геймплейных стейтов (тряска экрана, Santa, объекты) 1:1 как в игра_ловля
         this.resetGameplayState();
 
+        document.getElementById('startScreen')?.classList.add('hidden');
         document.getElementById('startScreen')?.classList.add('hidden');
         document.getElementById('rulesScreen')?.classList.add('hidden');
         document.getElementById('countdownOverlay')?.classList.add('hidden');
