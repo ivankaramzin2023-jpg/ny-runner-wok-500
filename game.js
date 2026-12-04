@@ -155,8 +155,10 @@ class Game {
         // Telegram ID & bonus API contract
         this.telegramId = this.parseTelegramIdFromUrl();
         this.bonusSent = false;
+        this.lastScore = null;
         this.tgIdAlertModal = document.getElementById('tgIdAlertModal');
         this.tgIdAlertCloseBtn = document.getElementById('tgIdAlertCloseBtn');
+        this.loadProgress();
 
 
 
@@ -297,6 +299,7 @@ class Game {
 
 
         this.bindEvents();
+        this.restoreInitialScreenFromProgress();
         this.checkTelegramIdAlert();
 
 
@@ -551,6 +554,80 @@ class Game {
 
 
 
+    getAttemptStorageKey() {
+        const params = new URLSearchParams(window.location.search);
+        const visitId = (params.get('visit_id') || params.get('session_id') || params.get('visit') || 'default').trim();
+        const userKey = this.telegramId ? `tg_${this.telegramId}` : 'anon';
+        return `ny_runner_wok_progress_v1_${GAME_CONFIG.targetScore}_${userKey}_${visitId}`;
+    }
+
+    loadProgress() {
+        try {
+            const raw = localStorage.getItem(this.getAttemptStorageKey());
+            if (!raw) return;
+            const data = JSON.parse(raw);
+            if (!data || typeof data !== 'object') return;
+            if (typeof data.attemptsUsed === 'number' && data.attemptsUsed >= 0) {
+                this.attemptsUsed = Math.min(this.maxAttempts, Math.floor(data.attemptsUsed));
+            }
+            if (typeof data.bestScore === 'number' && data.bestScore >= 0) {
+                this.bestScore = Math.min(this.targetScore, Math.floor(data.bestScore));
+            }
+            if (typeof data.lastScore === 'number' && data.lastScore >= 0) {
+                this.lastScore = Math.min(this.targetScore, Math.floor(data.lastScore));
+            }
+            if (data.bonusClaimed === true) {
+                this.bonusSent = true;
+            }
+        } catch (e) {
+            console.warn('loadProgress error:', e);
+        }
+    }
+
+    saveProgress() {
+        const payload = {
+            attemptsUsed: this.attemptsUsed,
+            bestScore: this.bestScore,
+            lastScore: this.lastScore ?? this.bestScore,
+            bonusClaimed: Boolean(this.bonusSent),
+            updatedAt: Date.now()
+        };
+        try {
+            localStorage.setItem(this.getAttemptStorageKey(), JSON.stringify(payload));
+        } catch (e) {
+            console.warn('saveProgress localStorage error:', e);
+        }
+        try {
+            if (window.Telegram?.WebApp?.CloudStorage?.setItem) {
+                window.Telegram.WebApp.CloudStorage.setItem(this.getAttemptStorageKey(), JSON.stringify(payload));
+            }
+        } catch (e) {}
+    }
+
+    restoreInitialScreenFromProgress() {
+        if (this.bonusSent) {
+            document.getElementById('startScreen')?.classList.add('hidden');
+            document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('resultScreen')?.classList.add('hidden');
+            document.getElementById('finalScreen')?.classList.remove('hidden');
+            return;
+        }
+        if (this.attemptsUsed >= this.maxAttempts) {
+            const shownScore = typeof this.lastScore === 'number' ? this.lastScore : this.bestScore;
+            const scoreVal = document.getElementById('resultScoreValue');
+            if (scoreVal) scoreVal.textContent = `+${shownScore}`;
+            const attemptsText = document.getElementById('resultAttemptsText');
+            if (attemptsText) attemptsText.textContent = `Осталось попыток: 0/${this.maxAttempts}`;
+            const bestScoreText = document.getElementById('resultBestScoreText');
+            if (bestScoreText) bestScoreText.textContent = `Ваш лучший результат: ${this.bestScore}`;
+            document.getElementById('btnRetryGame')?.classList.add('hidden');
+            document.getElementById('startScreen')?.classList.add('hidden');
+            document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('finalScreen')?.classList.add('hidden');
+            document.getElementById('resultScreen')?.classList.remove('hidden');
+        }
+    }
+
     parseTelegramIdFromUrl() {
         const searchParams = new URLSearchParams(window.location.search);
         let raw = searchParams.get('telegram_id');
@@ -592,6 +669,7 @@ class Game {
     async sendBonusResult(scoreValue) {
         if (!this.telegramId || this.bonusSent) return;
         this.bonusSent = true;
+        this.saveProgress();
         const payload = this.buildBonusPayload(scoreValue);
         try {
             const res = await fetch('https://dashboard.fstrk.io/api/partners/push-messages/', {
@@ -703,13 +781,15 @@ class Game {
 
 
         attachButton('playBtn', () => {
-
-
-
+            if (this.bonusSent || this.attemptsUsed >= this.maxAttempts) {
+                this.restoreInitialScreenFromProgress();
+                return;
+            }
+            if (this.attemptsUsed > 0) {
+                this.startCountdown();
+                return;
+            }
             this.showRulesScreen();
-
-
-
         });
 
 
@@ -1258,6 +1338,10 @@ class Game {
     }
 
     startCountdown() {
+        if (this.bonusSent || this.attemptsUsed >= this.maxAttempts) {
+            this.restoreInitialScreenFromProgress();
+            return;
+        }
         this.lastTime = performance.now();
         this.state = 'COUNTDOWN';
 
@@ -1510,7 +1594,9 @@ class Game {
         this.countdownTimers = [];
 
         this.attemptsUsed++;
+        this.lastScore = finalScore;
         this.bestScore = Math.max(this.bestScore, finalScore);
+        this.saveProgress();
         const attemptsLeft = Math.max(0, this.maxAttempts - this.attemptsUsed);
 
         // Полная очистка всех геймплейных стейтов (тряска экрана, Santa, объекты) 1:1 как в игра_ловля
