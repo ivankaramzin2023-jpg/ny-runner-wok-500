@@ -598,8 +598,9 @@ class Game {
             console.warn('saveProgress localStorage error:', e);
         }
         try {
-            if (window.Telegram?.WebApp?.CloudStorage?.setItem) {
-                window.Telegram.WebApp.CloudStorage.setItem(this.getAttemptStorageKey(), JSON.stringify(payload));
+            const tgWebApp = window.Telegram?.WebApp;
+            if (tgWebApp && typeof tgWebApp.isVersionAtLeast === 'function' && tgWebApp.isVersionAtLeast('6.9') && tgWebApp.CloudStorage?.setItem) {
+                tgWebApp.CloudStorage.setItem(this.getAttemptStorageKey(), JSON.stringify(payload));
             }
         } catch (e) {}
     }
@@ -717,7 +718,7 @@ class Game {
 
 
 
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
 
 
 
@@ -790,7 +791,7 @@ class Game {
         // 2. Rules Slider Buttons (1:1 из игра 3 в ряд)
         if (this.rulesNextBtn) {
             this.rulesNextBtn.addEventListener('click', (e) => {
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
                 e.stopPropagation();
                 if (this.currentRuleIndex < this.totalRules - 1) {
                     this.showRuleSlide(this.currentRuleIndex + 1);
@@ -800,7 +801,7 @@ class Game {
 
         if (this.rulesSkipBtn) {
             this.rulesSkipBtn.addEventListener('click', (e) => {
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
                 e.stopPropagation();
                 this.startCountdown();
             });
@@ -808,7 +809,7 @@ class Game {
 
         if (this.rulesStartBtn) {
             this.rulesStartBtn.addEventListener('click', (e) => {
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
                 e.stopPropagation();
                 this.startCountdown();
             });
@@ -819,7 +820,7 @@ class Game {
             const dots = this.rulesPagination.querySelectorAll('.pagination-dot');
             dots.forEach((dot, idx) => {
                 dot.addEventListener('click', (e) => {
-                    e.preventDefault();
+                    if (e.cancelable) e.preventDefault();
                     e.stopPropagation();
                     this.showRuleSlide(idx);
                 });
@@ -1055,7 +1056,7 @@ class Game {
 
 
 
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
 
 
 
@@ -1103,7 +1104,7 @@ class Game {
 
 
 
-                    e.preventDefault();
+                    if (e.cancelable) e.preventDefault();
 
 
 
