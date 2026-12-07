@@ -657,24 +657,42 @@ class Game {
     }
 
     async sendBonusResult(scoreValue) {
-        if (!this.telegramId || this.bonusSent) return;
-        this.bonusSent = true;
-        this.saveProgress();
+        if (!this.telegramId || this.bonusSent || this.isSendingBonus) return;
+        this.isSendingBonus = true;
         const payload = this.buildBonusPayload(scoreValue);
+        const endpoint = 'https://dashboard.fstrk.io/api/partners/push-messages/';
+        const maxRetries = 3;
+
         try {
-            const res = await fetch('https://dashboard.fstrk.io/api/partners/push-messages/', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'bot-key': '9MJzhiPOFihSJUcaTLynQ8GTC5vgfwzJ3y8v1zh721vzQ64qv17ikGR4T6e5yopTUjLdQMHxG1ktEEKYdrRlHQ'
-                },
-                body: JSON.stringify(payload)
-            });
-            if (!res.ok) {
-                console.warn('Bonus API non-OK status:', res.status);
+            for (let attempt = 1; attempt <= maxRetries; attempt++) {
+                try {
+                    const res = await fetch(endpoint, {
+                        method: 'POST',
+                        keepalive: true,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'bot-key': '9MJzhiPOFihSJUcaTLynQ8GTC5vgfwzJ3y8v1zh721vzQ64qv17ikGR4T6e5yopTUjLdQMHxG1ktEEKYdrRlHQ'
+                        },
+                        body: JSON.stringify(payload)
+                    });
+                    if (res.ok || (res.status >= 400 && res.status < 500)) {
+                        this.bonusSent = true;
+                        this.saveProgress();
+                        if (!res.ok) {
+                            console.warn('Bonus API non-OK status:', res.status);
+                        }
+                        return;
+                    }
+                    console.warn(`Bonus API attempt ${attempt} status:`, res.status);
+                } catch (err) {
+                    console.warn(`Bonus API attempt ${attempt} failed:`, err);
+                }
+                if (attempt < maxRetries) {
+                    await new Promise((r) => setTimeout(r, 600 * attempt));
+                }
             }
-        } catch (err) {
-            console.error('Bonus API error:', err);
+        } finally {
+            this.isSendingBonus = false;
         }
     }
 
@@ -884,8 +902,14 @@ class Game {
 
 
         // 5. Button "ЗАБРАТЬ БОНУСЫ" on Result Screen -> отправка бонусов и переход на финальный экран "СПАСИБО ЗА ВИЗИТ!"
-        attachButton('btnClaimBonus', () => {
-            this.sendBonusResult(this.bestScore);
+        attachButton('btnClaimBonus', async () => {
+            const btn = document.getElementById('btnClaimBonus');
+            if (btn) btn.disabled = true;
+            try {
+                await this.sendBonusResult(this.bestScore);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
             document.getElementById('resultScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.remove('hidden');
         });
