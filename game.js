@@ -49,10 +49,10 @@ updateAppDimensions();
 const GAME_CONFIG = {
     width: 390,
     height: 844,
-    gravity: 0.36,
-    thrust: -0.65,          // Continuous lift while holding
-    tapImpulse: -5.8,       // Agile jump impulse per tap
-    maxSpeedY: 8.0,
+    gravity: 0.27,
+    thrust: -0.45,          // Smooth lift while holding
+    tapImpulse: -4.4,       // Controlled jump impulse per tap
+    maxSpeedY: 6.5,
     baseScrollSpeed: 5.72,  // +18% faster scroll speed for the 500-point version
     targetScore: 500
 };
@@ -366,11 +366,12 @@ class Game {
 
 
 
-        loadAssets() {
+    loadAssets() {
         this.assetsLoaded = false;
+        this.coreAssetsReady = false;
         this.preloadedImageList = [];
 
-        const assetMap = {
+        const coreAssetMap = {
             bgGame: 'assets/game_bg_clean.webp',
             santa: 'assets/santa.webp',
             coinLB: 'assets/coin_lb.webp',
@@ -400,10 +401,19 @@ class Game {
             pikachu: 'assets/food_pikachu.webp'
         };
 
-        const imagePromises = [];
+        const uiCriticalPaths = [
+            'assets/count_3.webp',
+            'assets/count_2.webp',
+            'assets/count_1.webp',
+            'assets/rules_card_1.webp',
+            'assets/rules_card_2.webp',
+            'assets/rules_card_3.webp',
+            'assets/rules_card_4.webp',
+            'assets/rules_card_5.webp',
+            'assets/rules_card_6.webp'
+        ];
 
-        // Safe loader with 2.5s timeout so mobile never hangs
-        const safeLoad = (img, src, timeoutMs = 2500) => {
+        const safeLoad = (img, src, timeoutMs = 5000) => {
             return new Promise(resolve => {
                 let settled = false;
                 const finish = () => {
@@ -412,62 +422,94 @@ class Game {
                         resolve();
                     }
                 };
-                img.onload = finish;
-                img.onerror = finish;
-                setTimeout(finish, timeoutMs);
+                const timer = setTimeout(finish, timeoutMs);
+                img.onload = () => {
+                    if (typeof img.decode === 'function') {
+                        img.decode().catch(() => {}).finally(() => {
+                            clearTimeout(timer);
+                            finish();
+                        });
+                    } else {
+                        clearTimeout(timer);
+                        finish();
+                    }
+                };
+                img.onerror = () => {
+                    clearTimeout(timer);
+                    finish();
+                };
                 img.src = src;
             });
         };
 
-        for (const [key, path] of Object.entries(assetMap)) {
+        const corePromises = [];
+        for (const [key, path] of Object.entries(coreAssetMap)) {
             const img = new Image();
-            this.preloadedImageList.push(img); // keep reference against GC
-            imagePromises.push(safeLoad(img, path));
+            this.preloadedImageList.push(img);
+            corePromises.push(safeLoad(img, path, 5000));
             this.images[key] = img;
         }
+        uiCriticalPaths.forEach(path => {
+            const img = new Image();
+            this.preloadedImageList.push(img);
+            corePromises.push(safeLoad(img, path, 4000));
+        });
 
-        // Additional UI images
+        this.coreAssetsPromise = Promise.all(corePromises).then(() => {
+            this.coreAssetsReady = true;
+            this.assetsLoaded = true;
+            this.loadSecondaryAssets();
+        });
+        this.assetsPromise = this.coreAssetsPromise;
+
+        // Hard fallback after 6s so mobile never gets blocked forever
+        setTimeout(() => {
+            if (!this.coreAssetsReady) {
+                this.coreAssetsReady = true;
+                this.assetsLoaded = true;
+                this.loadSecondaryAssets();
+            }
+        }, 6000);
+    }
+
+    loadSecondaryAssets() {
+        if (this.secondaryAssetsStarted) return;
+        this.secondaryAssetsStarted = true;
         const additionalImages = [
-            'assets/count_3.webp',
-            'assets/count_2.webp',
-            'assets/count_1.webp',
             'assets/rules_fir_tree.webp',
-            'assets/result_title_banner.webp',
             'assets/result_plate_card.webp',
             'assets/result_coin.webp',
             'assets/result_btn_claim.webp',
             'assets/result_btn_retry.webp',
-            'assets/final_screen_bg.webp',
-            'assets/final_title_banner.webp',
             'assets/final_santa_balloon.webp',
+            'assets/exit_card_clean.webp',
             'assets/final_btn_exit.webp'
         ];
         additionalImages.forEach(path => {
             const img = new Image();
             this.preloadedImageList.push(img);
-            imagePromises.push(safeLoad(img, path));
+            img.src = path;
         });
-
-        // 22 snowflake sprites (loaded progressively, do not block game start)
         for (let i = 0; i < 22; i++) {
             const flakeImg = new Image();
             this.preloadedImageList.push(flakeImg);
             flakeImg.src = `assets/snowflakes/flake_${i}.webp`;
             this.snowflakeSprites.push(flakeImg);
         }
+    }
 
-        this.assetsPromise = Promise.all(imagePromises).then(() => {
+    waitForCoreAssets(maxWaitMs = 6000) {
+        const santaReady = this.images?.santa?.complete && this.images?.santa?.naturalWidth > 0;
+        if (this.coreAssetsReady && santaReady) {
+            return Promise.resolve();
+        }
+        return Promise.race([
+            this.coreAssetsPromise || Promise.resolve(),
+            new Promise(resolve => setTimeout(resolve, maxWaitMs))
+        ]).then(() => {
+            this.coreAssetsReady = true;
             this.assetsLoaded = true;
-            console.log('All core game assets preloaded and ready!');
         });
-
-        // Absolute guarantee fallback: after 2.5s maximum, always mark assets ready
-        setTimeout(() => {
-            if (!this.assetsLoaded) {
-                this.assetsLoaded = true;
-                console.log('Asset preloading fallback ready');
-            }
-        }, 2500);
     }
 
     initSnowflakes() {
@@ -788,10 +830,29 @@ class Game {
 
 
 
-        attachButton('playBtn', () => {
+        attachButton('playBtn', async () => {
+            if (this.isStartingPlay) return;
             if (this.bonusSent || this.attemptsUsed >= this.maxAttempts) {
                 this.restoreInitialScreenFromProgress();
                 return;
+            }
+            const playBtnEl = document.getElementById('playBtn');
+            const santaReady = this.images?.santa?.complete && this.images?.santa?.naturalWidth > 0;
+            if (!this.coreAssetsReady || !santaReady) {
+                this.isStartingPlay = true;
+                if (playBtnEl) {
+                    playBtnEl.classList.add('is-loading');
+                    playBtnEl.disabled = true;
+                }
+                try {
+                    await this.waitForCoreAssets(6000);
+                } finally {
+                    this.isStartingPlay = false;
+                    if (playBtnEl) {
+                        playBtnEl.classList.remove('is-loading');
+                        playBtnEl.disabled = false;
+                    }
+                }
             }
             if (this.attemptsUsed > 0) {
                 this.startCountdown();
@@ -956,159 +1017,65 @@ class Game {
 
 
 
-        // Flight controls on game canvas & container:
-
-
-
+        // Flight controls on game canvas (PointerEvents prevent double touch/mouse firing & stuck thrust):
         const startThrust = (e) => {
-
-
-
             if (this.state !== 'PLAYING') return;
+            if (this.player.isThrusting && e && e.type === 'mousedown') return;
 
-
-
-
-
-
-
-            this.player.vy = GAME_CONFIG.tapImpulse;
-
-
-
+            this.player.vy = Math.min(this.player.vy, GAME_CONFIG.tapImpulse);
             this.player.isThrusting = true;
 
-
-
-
-
-
-
-            // Small steam/snow puff particles behind wok
-
-
-
             for (let i = 0; i < 3; i++) {
-
-
-
                 this.particles.push({
-
-
-
                     x: this.player.x + 38,
-
-
-
                     y: this.player.y + this.player.height - 20,
-
-
-
                     vx: -Math.random() * 3 - 2,
-
-
-
                     vy: (Math.random() - 0.5) * 2,
-
-
-
                     color: 'rgba(255, 255, 255, 0.75)',
-
-
-
                     radius: Math.random() * 3 + 1.5,
-
-
-
                     life: 0.25,
-
-
-
                     maxLife: 0.25
-
-
-
                 });
-
-
-
             }
-
-
-
         };
-
-
-
-
-
-
 
         const stopThrust = () => {
-
-
-
-            if (this.state === 'PLAYING') {
-
-
-
+            if (this.player) {
                 this.player.isThrusting = false;
-
-
-
             }
-
-
-
         };
 
-
-
-
-
-
-
-        this.canvas.addEventListener('mousedown', startThrust);
-
-
-
-        this.canvas.addEventListener('touchstart', (e) => {
-
-
-
-            if (this.state === 'PLAYING') {
-
-
-
-                if (e.cancelable) e.preventDefault();
-
-
-
+        if (window.PointerEvent) {
+            this.canvas.addEventListener('pointerdown', (e) => {
+                if (this.state === 'PLAYING') {
+                    if (e.cancelable) e.preventDefault();
+                    startThrust(e);
+                }
+            });
+            window.addEventListener('pointerup', stopThrust);
+            window.addEventListener('pointercancel', stopThrust);
+        } else {
+            let lastTouchTs = 0;
+            this.canvas.addEventListener('touchstart', (e) => {
+                if (this.state === 'PLAYING') {
+                    lastTouchTs = Date.now();
+                    if (e.cancelable) e.preventDefault();
+                    startThrust(e);
+                }
+            }, { passive: false });
+            this.canvas.addEventListener('mousedown', (e) => {
+                if (Date.now() - lastTouchTs < 500) return;
                 startThrust(e);
+            });
+            window.addEventListener('mouseup', stopThrust);
+            window.addEventListener('touchend', stopThrust);
+            window.addEventListener('touchcancel', stopThrust);
+        }
+        window.addEventListener('blur', stopThrust);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) stopThrust();
+        });
 
-
-
-            }
-
-
-
-        }, { passive: false });
-
-
-
-
-
-
-
-        window.addEventListener('mouseup', stopThrust);
-
-
-
-        window.addEventListener('touchend', stopThrust);
-
-
-
-        window.addEventListener('touchcancel', stopThrust);
 
 
 
@@ -1432,6 +1399,8 @@ class Game {
         this.state = 'PLAYING';
         if (this.player) {
             this.player.invulnerableTimer = 0;
+            this.player.vy = -1.4;
+            this.player.isThrusting = false;
         }
 
         // Immediately spawn first obstacle wave outside screen — no empty screens at track start!
@@ -1884,7 +1853,7 @@ class Game {
 
 
 
-        const dt = Math.min((timestamp - this.lastTime) / 1000, 0.1);
+        const dt = Math.min(Math.max((timestamp - this.lastTime) / 1000, 0.001), 0.05);
 
 
 
@@ -1948,47 +1917,19 @@ class Game {
 
 
 
-        // 1. Player Physics
-
-
-
+        // 1. Player Physics (60fps-normalized so 60Hz/90Hz/120Hz/144Hz behave identically)
+        const frameScale = dt * 60;
         if (this.player.isThrusting) {
-
-
-
-            this.player.vy += GAME_CONFIG.thrust;
-
-
-
+            this.player.vy += GAME_CONFIG.thrust * frameScale;
         } else {
-
-
-
-            this.player.vy += GAME_CONFIG.gravity;
-
-
-
+            this.player.vy += GAME_CONFIG.gravity * frameScale;
         }
-
-
-
         this.player.vy = Math.max(-GAME_CONFIG.maxSpeedY, Math.min(GAME_CONFIG.maxSpeedY, this.player.vy));
-
-
-
-        this.player.y += this.player.vy;
-
-
-
-
-
-
+        this.player.y += this.player.vy * frameScale;
 
         // Dynamic tilt angle
-
-
-
         this.player.rotation = this.player.vy * 0.035;
+
 
 
 
@@ -3400,18 +3341,12 @@ class Game {
 
 
 
-        const img = this.images.santa;
-
-
+        const img = (this.images.santa && this.images.santa.complete && this.images.santa.naturalWidth > 0)
+            ? this.images.santa
+            : document.querySelector('.cover-santa');
 
         if (img && img.complete && img.naturalWidth > 0) {
-
-
-
             ctx.drawImage(img, -this.player.width / 2, -this.player.height / 2, this.player.width, this.player.height);
-
-
-
         }
 
 

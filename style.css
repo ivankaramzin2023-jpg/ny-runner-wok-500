@@ -189,6 +189,7 @@ iframe[src*="netlify"] {
     width: 100%;
     height: 100%;
     z-index: 3;
+    touch-action: none;
 }
 
 /* Base Screen Overlay */
@@ -1231,4 +1232,50 @@ iframe[src*="netlify"] {
 .tg-alert-btn:active {
     transform: scale(0.96);
     filter: brightness(0.95);
+}
+
+
+/* Play button inline loading state */
+.cover-play-btn.is-loading {
+    cursor: wait;
+    pointer-events: none;
+}
+
+.cover-play-btn.is-loading .cover-play-btn-img {
+    display: none;
+}
+
+.cover-play-loader {
+    display: none;
+    width: min(340px, 88vw);
+    height: calc(min(340px, 88vw) * 128 / 680);
+    border-radius: 20px;
+    background: linear-gradient(90deg, #EB7474 0%, #DE2814 100%);
+    box-shadow: 0 8px 24px rgba(220, 45, 45, 0.40), inset 0 2px 6px rgba(255, 255, 255, 0.28);
+    color: #FFFFFF;
+    font-family: 'Suisse Intl', 'Rubik', sans-serif;
+    font-weight: 800;
+    font-size: clamp(14px, 4vw, 17px);
+    letter-spacing: 0.6px;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+}
+
+.cover-play-btn.is-loading .cover-play-loader {
+    display: flex;
+}
+
+.cover-play-spinner {
+    width: 18px;
+    height: 18px;
+    border: 2.5px solid rgba(255, 255, 255, 0.35);
+    border-top-color: #FFFFFF;
+    border-radius: 50%;
+    animation: playBtnSpin 0.75s linear infinite;
+    flex-shrink: 0;
+}
+
+@keyframes playBtnSpin {
+    to { transform: rotate(360deg); }
 }
