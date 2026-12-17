@@ -57,6 +57,16 @@ const GAME_CONFIG = {
     targetScore: 500
 };
 
+const BACKEND_CONFIG = {
+    gameId: 'wok_500',
+    endpoints: [
+        'https://62-113-108-89.sslip.io',
+        'https://small-leaf-7c80.ivankaramzin2023.workers.dev'
+    ],
+    primaryTimeoutMs: 2500,
+    fallbackTimeoutMs: 12000
+};
+
 
 
 
@@ -154,7 +164,10 @@ class Game {
 
         // Telegram ID & bonus API contract
         this.telegramId = this.parseTelegramIdFromUrl();
+        this.visitId = this.getVisitId();
         this.bonusSent = false;
+        this.isSendingBonus = false;
+        this.preferredEndpointIdx = 0;
         this.lastScore = null;
         this.tgIdAlertModal = document.getElementById('tgIdAlertModal');
         this.tgIdAlertCloseBtn = document.getElementById('tgIdAlertCloseBtn');
@@ -301,6 +314,7 @@ class Game {
         this.bindEvents();
         this.restoreInitialScreenFromProgress();
         this.checkTelegramIdAlert();
+        this.syncServerProgress();
 
 
 
@@ -596,31 +610,43 @@ class Game {
 
 
 
-    getAttemptStorageKey() {
+    getVisitId() {
         const params = new URLSearchParams(window.location.search);
-        const visitId = (params.get('visit_id') || params.get('session_id') || params.get('visit') || 'default').trim();
+        const raw = (params.get('visit_id') || params.get('session_id') || params.get('visit') || 'default').trim().slice(0, 64);
+        return raw || 'default';
+    }
+
+    getAttemptStorageKey() {
         const userKey = this.telegramId ? `tg_${this.telegramId}` : 'anon';
-        return `ny_runner_wok_progress_v1_${GAME_CONFIG.targetScore}_${userKey}_${visitId}`;
+        return `ny_runner_wok_progress_v1_${GAME_CONFIG.targetScore}_${userKey}_${this.visitId}`;
+    }
+
+    applyProgressData(data, authoritative = false) {
+        if (!data || typeof data !== 'object') return;
+        if (typeof data.maxAttempts === 'number' && data.maxAttempts > 0) {
+            this.maxAttempts = Math.floor(data.maxAttempts);
+        }
+        if (typeof data.attemptsUsed === 'number' && data.attemptsUsed >= 0) {
+            const incomingAttempts = Math.min(this.maxAttempts, Math.floor(data.attemptsUsed));
+            this.attemptsUsed = authoritative ? incomingAttempts : Math.max(this.attemptsUsed, incomingAttempts);
+        }
+        if (typeof data.bestScore === 'number' && data.bestScore >= 0) {
+            const incomingBest = Math.min(this.targetScore, Math.floor(data.bestScore));
+            this.bestScore = authoritative ? incomingBest : Math.max(this.bestScore, incomingBest);
+        }
+        if (typeof data.lastScore === 'number' && data.lastScore >= 0) {
+            this.lastScore = Math.min(this.targetScore, Math.floor(data.lastScore));
+        }
+        if (typeof data.bonusClaimed === 'boolean') {
+            this.bonusSent = authoritative ? data.bonusClaimed : (this.bonusSent || data.bonusClaimed);
+        }
     }
 
     loadProgress() {
         try {
             const raw = localStorage.getItem(this.getAttemptStorageKey());
             if (!raw) return;
-            const data = JSON.parse(raw);
-            if (!data || typeof data !== 'object') return;
-            if (typeof data.attemptsUsed === 'number' && data.attemptsUsed >= 0) {
-                this.attemptsUsed = Math.min(this.maxAttempts, Math.floor(data.attemptsUsed));
-            }
-            if (typeof data.bestScore === 'number' && data.bestScore >= 0) {
-                this.bestScore = Math.min(this.targetScore, Math.floor(data.bestScore));
-            }
-            if (typeof data.lastScore === 'number' && data.lastScore >= 0) {
-                this.lastScore = Math.min(this.targetScore, Math.floor(data.lastScore));
-            }
-            if (data.bonusClaimed === true) {
-                this.bonusSent = true;
-            }
+            this.applyProgressData(JSON.parse(raw), false);
         } catch (e) {
             console.warn('loadProgress error:', e);
         }
@@ -654,9 +680,16 @@ class Game {
             }
             document.getElementById('startScreen')?.classList.add('hidden');
             document.getElementById('rulesScreen')?.classList.add('hidden');
+            document.getElementById('countdownOverlay')?.classList.add('hidden');
+            document.getElementById('hud')?.classList.add('hidden');
             document.getElementById('resultScreen')?.classList.add('hidden');
             document.getElementById('finalScreen')?.classList.remove('hidden');
             return;
+        }
+        if (this.state === 'START') {
+            document.getElementById('finalScreen')?.classList.add('hidden');
+            document.getElementById('resultScreen')?.classList.add('hidden');
+            document.getElementById('startScreen')?.classList.remove('hidden');
         }
     }
 
@@ -666,6 +699,9 @@ class Game {
         if (!raw && window.location.hash) {
             const hashParams = new URLSearchParams(window.location.hash.substring(1));
             raw = hashParams.get('telegram_id');
+        }
+        if (!raw && window.Telegram?.WebApp?.initDataUnsafe?.user?.id) {
+            raw = String(window.Telegram.WebApp.initDataUnsafe.user.id);
         }
         if (!raw) return null;
         const trimmed = raw.trim();
@@ -680,59 +716,144 @@ class Game {
         }
     }
 
-    buildBonusPayload(scoreValue) {
-        return {
-            chat: {
-                telegram_id: this.telegramId
-            },
-            content: {
-                type: 'NODE',
-                node: {
-                    name: 'Уровень 1 Начислили бонусы'
-                },
-                get_params: {
-                    ball_2027: String(scoreValue)
+    async apiRequest(path, { method = 'GET', body = null, keepalive = false, primaryTimeoutMs = BACKEND_CONFIG.primaryTimeoutMs } = {}) {
+        const endpoints = BACKEND_CONFIG.endpoints;
+        const startIdx = this.preferredEndpointIdx || 0;
+        let lastError = null;
+
+        for (let offset = 0; offset < endpoints.length; offset++) {
+            const idx = (startIdx + offset) % endpoints.length;
+            const baseUrl = endpoints[idx];
+            const timeoutMs = idx === 0 ? primaryTimeoutMs : BACKEND_CONFIG.fallbackTimeoutMs;
+            const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+            try {
+                const headers = {};
+                if (body !== null) {
+                    headers['Content-Type'] = 'application/json';
                 }
-            },
-            is_force: true
-        };
+                const res = await fetch(`${baseUrl}${path}`, {
+                    method,
+                    headers,
+                    body: body !== null ? JSON.stringify(body) : undefined,
+                    keepalive,
+                    signal: controller ? controller.signal : undefined
+                });
+                if (timer) clearTimeout(timer);
+
+                if (res.status >= 502 && res.status <= 504 && offset < endpoints.length - 1) {
+                    continue;
+                }
+
+                this.preferredEndpointIdx = idx;
+                const data = await res.json().catch(() => null);
+                return { ok: res.ok, status: res.status, data, endpoint: baseUrl };
+            } catch (err) {
+                if (timer) clearTimeout(timer);
+                lastError = err;
+            }
+        }
+
+        throw lastError || new Error('All backend endpoints failed');
+    }
+
+    async syncServerProgress() {
+        if (!this.telegramId) return;
+        try {
+            const qs = `telegram_id=${encodeURIComponent(this.telegramId)}&game=${encodeURIComponent(BACKEND_CONFIG.gameId)}&visit_id=${encodeURIComponent(this.visitId)}`;
+            const res = await this.apiRequest(`/api/game/state?${qs}`, { method: 'GET' });
+            if (!res.ok || !res.data) return;
+
+            this.applyProgressData(res.data, true);
+            this.saveProgress();
+
+            if (this.state === 'START' || this.state === 'RULES') {
+                this.hearts = Math.max(0, this.maxAttempts - this.attemptsUsed);
+                this.restoreInitialScreenFromProgress();
+            } else if (this.state === 'ENDED') {
+                this.updateResultScreenStats(this.lastScore ?? this.bestScore);
+            }
+        } catch (err) {
+            console.warn('syncServerProgress failed, using local cache:', err);
+        }
+    }
+
+    async recordServerAttempt(scoreValue) {
+        if (!this.telegramId) return;
+        try {
+            const res = await this.apiRequest('/api/game/attempt', {
+                method: 'POST',
+                keepalive: true,
+                body: {
+                    telegram_id: this.telegramId,
+                    game: BACKEND_CONFIG.gameId,
+                    score: scoreValue,
+                    visit_id: this.visitId
+                }
+            });
+            if (!res.ok || !res.data) return;
+
+            this.applyProgressData(res.data, true);
+            this.saveProgress();
+            if (this.state === 'ENDED') {
+                this.updateResultScreenStats(this.lastScore ?? scoreValue);
+            }
+        } catch (err) {
+            console.warn('recordServerAttempt failed:', err);
+        }
+    }
+
+    updateResultScreenStats(displayScore) {
+        const attemptsLeft = Math.max(0, this.maxAttempts - this.attemptsUsed);
+        const scoreVal = document.getElementById('resultScoreValue');
+        if (scoreVal) {
+            scoreVal.textContent = `+${displayScore}`;
+        }
+        const attemptsText = document.getElementById('resultAttemptsText');
+        if (attemptsText) {
+            attemptsText.textContent = `Осталось попыток: ${attemptsLeft}/${this.maxAttempts}`;
+        }
+        const bestScoreText = document.getElementById('resultBestScoreText');
+        if (bestScoreText) {
+            bestScoreText.textContent = `Ваш лучший результат: ${this.bestScore}`;
+        }
+        const btnRetry = document.getElementById('btnRetryGame');
+        if (btnRetry) {
+            if (attemptsLeft > 0) {
+                btnRetry.classList.remove('hidden');
+            } else {
+                btnRetry.classList.add('hidden');
+            }
+        }
     }
 
     async sendBonusResult(scoreValue) {
         if (!this.telegramId || this.bonusSent || this.isSendingBonus) return;
         this.isSendingBonus = true;
-        const payload = this.buildBonusPayload(scoreValue);
-        const endpoint = 'https://dashboard.fstrk.io/api/partners/push-messages/';
-        const maxRetries = 3;
-
         try {
-            for (let attempt = 1; attempt <= maxRetries; attempt++) {
-                try {
-                    const res = await fetch(endpoint, {
-                        method: 'POST',
-                        keepalive: true,
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'bot-key': '9MJzhiPOFihSJUcaTLynQ8GTC5vgfwzJ3y8v1zh721vzQ64qv17ikGR4T6e5yopTUjLdQMHxG1ktEEKYdrRlHQ'
-                        },
-                        body: JSON.stringify(payload)
-                    });
-                    if (res.ok || (res.status >= 400 && res.status < 500)) {
-                        this.bonusSent = true;
-                        this.saveProgress();
-                        if (!res.ok) {
-                            console.warn('Bonus API non-OK status:', res.status);
-                        }
-                        return;
-                    }
-                    console.warn(`Bonus API attempt ${attempt} status:`, res.status);
-                } catch (err) {
-                    console.warn(`Bonus API attempt ${attempt} failed:`, err);
+            const res = await this.apiRequest('/api/game/claim', {
+                method: 'POST',
+                keepalive: true,
+                primaryTimeoutMs: 6000,
+                body: {
+                    telegram_id: this.telegramId,
+                    game: BACKEND_CONFIG.gameId,
+                    score: scoreValue ?? this.bestScore,
+                    visit_id: this.visitId
                 }
-                if (attempt < maxRetries) {
-                    await new Promise((r) => setTimeout(r, 600 * attempt));
+            });
+            if (res.ok && res.data?.ok) {
+                if (typeof res.data.bestScore === 'number') {
+                    this.bestScore = Math.max(this.bestScore, Math.floor(res.data.bestScore));
                 }
+                this.bonusSent = true;
+                this.saveProgress();
+            } else {
+                console.warn('Bonus claim API non-OK:', res.status, res.data);
             }
+        } catch (err) {
+            console.warn('Bonus claim API error:', err);
         } finally {
             this.isSendingBonus = false;
         }
@@ -1582,12 +1703,18 @@ class Game {
         this.lastScore = finalScore;
         this.bestScore = Math.max(this.bestScore, finalScore);
         this.saveProgress();
-        const attemptsLeft = Math.max(0, this.maxAttempts - this.attemptsUsed);
+        const attemptPromise = this.recordServerAttempt(finalScore);
+        if (this.attemptsUsed >= this.maxAttempts && !this.bonusSent) {
+            attemptPromise.then(() => {
+                if (!this.bonusSent) {
+                    this.sendBonusResult(this.bestScore);
+                }
+            });
+        }
 
         // Полная очистка всех геймплейных стейтов (тряска экрана, Santa, объекты) 1:1 как в игра_ловля
         this.resetGameplayState();
 
-        document.getElementById('startScreen')?.classList.add('hidden');
         document.getElementById('startScreen')?.classList.add('hidden');
         document.getElementById('rulesScreen')?.classList.add('hidden');
         document.getElementById('countdownOverlay')?.classList.add('hidden');
@@ -1595,30 +1722,8 @@ class Game {
         document.getElementById('pauseModal')?.classList.add('hidden');
         document.getElementById('finalScreen')?.classList.add('hidden');
 
-        // Dynamic result screen values (1:1 как в игра_ловля)
-        const scoreVal = document.getElementById('resultScoreValue');
-        if (scoreVal) {
-            scoreVal.textContent = `+${finalScore}`;
-        }
-
-        const attemptsText = document.getElementById('resultAttemptsText');
-        if (attemptsText) {
-            attemptsText.textContent = `Осталось попыток: ${attemptsLeft}/${this.maxAttempts}`;
-        }
-
-        const bestScoreText = document.getElementById('resultBestScoreText');
-        if (bestScoreText) {
-            bestScoreText.textContent = `Ваш лучший результат: ${this.bestScore}`;
-        }
-
-        const btnRetry = document.getElementById('btnRetryGame');
-        if (btnRetry) {
-            if (attemptsLeft > 0) {
-                btnRetry.classList.remove('hidden');
-            } else {
-                btnRetry.classList.add('hidden');
-            }
-        }
+        // Dynamic result screen values
+        this.updateResultScreenStats(finalScore);
 
         // Show result screen
         document.getElementById('resultScreen')?.classList.remove('hidden');
